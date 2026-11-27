@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom Gaming PC in 3D</title>
+    <style>
+        html, body { margin: 0; height: 100%; background: #dfe6fd; overflow: visible; }
+        /* ---------- Menü oben (weiß) ---------- */
+#menu {
+    position: fixed; top: 0; left: 0; right: 0; height: 56px;
+    background: #ffffff; box-shadow: 0 2px 10px rgba(255, 255, 255, 0.15);
+    display: flex; align-items: center; gap: 8px; padding: 0 20px;
+    font: 15px Arial, sans-serif; z-index: 10;
+}
+#menu .logo { font-weight: bold; margin-right: 20px; color: #222; }
+#menu button {
+    background: none; border: none; cursor: pointer;
+    padding: 8px 14px; border-radius: 6px; font: inherit; color: #333;
+}
+#menu button:hover { background: #eef1f6; }
+#infoBox {
+    position: fixed; top: 70px; left: 20px;
+    width: 280px; padding: 12px 16px;
+    background: #ffffff; color: #222;
+    border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+    font: 14px/1.5 Arial, sans-serif;
+    z-index: 10;
+}
+/* ---------- KI-Chat an der Seite ---------- */
+#chatToggle {
+    position: fixed; right: 20px; bottom: 20px; width: 70px; height: 70px;
+    border-radius: 50%; border: none; background: #fff; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.3); z-index: 20; padding: 10px;
+}
+#chatToggle img { width: 100%; height: 100%; object-fit: contain; }
+
+#chatPanel {
+    position: fixed; right: 20px; bottom: 95px; width: 600px; height: 700px;
+    background: #fff; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+    display: none; flex-direction: column; overflow: hidden; z-index: 20;
+    font: 14px Arial, sans-serif;
+}
+#chatPanel.open { display: flex; }
+#chatHeader { background: #300cb3; color: #fff; padding: 12px; font-weight: bold; }
+#chatMessages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.msg { padding: 8px 12px; border-radius: 10px; max-width: 85%; }
+.msg.user { background: #300cb3; color: #fff; align-self: flex-end; }
+.msg.bot  { background: #eef1f6; color: #222; align-self: flex-start; }
+#chatForm { display: flex; border-top: 1px solid #ddd; }
+#chatInput { flex: 1; border: none; padding: 12px; font: inherit; outline: none; }
+#chatForm button { border: none; background: #300cb3; color: #fff; padding: 0 16px; cursor: pointer; }
+
+        #hotspots { position: fixed; inset: 0; pointer-events: none; overflow: visible; }
+        .hotspot {
+            position: absolute; left: 0; top: 0;
+            width: 11px; height: 11px; margin: -11px 0 0 -11px;
+            border-radius: 50%; background: #939496; border: 2px solid #ffffff;
+            box-shadow: 0 0 10px rgba(243, 241, 241, 0.9);
+            cursor: pointer; pointer-events: auto;
+            transition: opacity 0.2s;
+        }
+        .hotspot.hidden { opacity: 0; pointer-events: none; }
+        .hotspot .label {
+            display: none; position: absolute; left: 30px; top: -6px;
+            background: rgba(0, 0, 0, 0.664); color: #ffffff;
+            padding: 8px 12px; border-radius: 8px;
+            width: max-content; max-width: 220px;
+            font: 14px Arial, sans-serif;
+        }
+        .hotspot.open .label { display: block; }
+        .hotspot .label b { display: block; margin-bottom: 4px; color: #ffffff; }
+
+        #pickBox {
+            position: fixed; left: 10px; bottom: 10px; max-width: 480px;
+            background: rgba(177, 165, 165, 0.8); color: #0f0;
+            font: 13px monospace; padding: 10px; border-radius: 6px;
+            user-select: text; white-space: pre-wrap; display: none;
+        }
+    </style>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+<div id="hotspots"></div>
+<div id="pickBox"></div>
+<div id="menu">
+    <span class="logo">Gaming PC</span>
+    <span id="menuItems"></span>
+</div>
+<div id="infoBox">
+    <b>Willkommen!</b><br>
+    Klicke auf einen Punkt am PC oder auf ein Bauteil im Menü. Mit gedrückter Maustaste kannst du den PC drehen. Rechts unten in der Ecke findest du eine KI die dir Fragen zu den einzelnen Bauteilen des PC´s beantwortet.
+</div>
+<button id="chatToggle" title="KI-Assistent"><img src="ki-icon.png" alt="KI"></button>
+<div id="chatPanel">
+    <div id="chatHeader">KI-Assistent</div>
+    <div id="chatMessages"></div>
+    <form id="chatForm">
+        <input id="chatInput" placeholder="Frag mich etwas zum PC..." autocomplete="off">
+        <button type="submit">Senden</button>
+    </form>
+</div>
+<script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ================= EINSTELLUNGEN =================
+    const USE_SHADER = false;   // true = bunter Shader, false = Originalfarben
+    const PICK_MODE  = false;    // true = Klick aufs Modell zeigt Koordinaten (zum Punkte setzen)
+    const OCCLUSION  = false;    // true = Punkte verschwinden, wenn sie verdeckt sind
+
+    // ================= DEINE PUNKTE =================
+    // pos = [x, y, z]. Die Werte findest du mit PICK_MODE (siehe Anleitung).
+    const HOTSPOTS = [
+        { name: "Grafikkarte", keywords: ["GPU", "Grafikkarte"], text: "Berechnet das Bild.", long: "Die Grafikkarte, auch GPU genannt, ist ein wichtiger Bestandteil eines Computers. Sie ist dafür zuständig, alles, was man auf dem Bildschirm sieht, darzustellen. Dazu gehören zum Beispiel Bilder, Videos, Texte, Spiele und Programme. Man braucht eine Grafikkarte also, damit man überhaupt etwas auf dem Monitor sehen kann. Sie sorgt dafür, dass Bilder und andere Inhalte berechnet und auf dem Bildschirm angezeigt werden. Dabei gibt es zwei verschiedene Arten von Grafikeinheiten: integrierte und dedizierte Grafikkarten. Eine integrierte Grafikeinheit ist bereits im Prozessor des Computers eingebaut. Sie benötigt keine zusätzliche Grafikkarte und ist besonders energiesparend. Für einfache Aufgaben wie das Surfen im Internet, das Schreiben von Texten oder das Anschauen von Videos reicht sie vollkommen aus. Eine dedizierte Grafikkarte ist dagegen ein eigenes Bauteil, das zusätzlich in den Computer eingebaut wird. Sie besitzt einen eigenen Speicher (VRAM) und ein eigenes Kühlsystem. Dadurch kann sie deutlich mehr und aufwendigere Bildinformationen gleichzeitig verarbeiten. Eine dedizierte Grafikkarte wird vor allem dann benötigt, wenn man anspruchsvolle Aufgaben am Computer erledigen möchte. Dazu gehören beispielsweise moderne Computerspiele, Videobearbeitung oder das Erstellen von 3D-Modellen.",  pos: [-0.069, -0.013, -0.275] },
+        { name: "Prozessor", keywords: ["CPU", "Prozessor"],  text: "Das Gehirn des PCs.", long: "Der Prozessor, auch CPU genannt, ist sozusagen das Gehirn eines Computers. Er ist dafür verantwortlich, Befehle zu verarbeiten und dafür zu sorgen, dass alle Programme und Anwendungen richtig funktionieren. Man braucht den Prozessor also, damit der Computer Aufgaben ausführen kann. Dazu gehören zum Beispiel das Öffnen von Programmen, das Rechnen, das Surfen im Internet oder das Spielen von Computerspielen. Ein Prozessor besteht aus mehreren sogenannten Kernen (Cores). Diese kann man sich wie kleine Recheneinheiten vorstellen, die verschiedene Aufgaben gleichzeitig bearbeiten können. Je mehr Kerne ein Prozessor hat, desto besser kann er in der Regel mehrere oder besonders aufwendige Aufgaben gleichzeitig erledigen. Die Geschwindigkeit eines Prozessors wird häufig in Gigahertz (GHz) angegeben. Dieser Wert beschreibt, wie schnell der Prozessor arbeitet. Allerdings hängt die tatsächliche Leistung nicht nur von der GHz-Zahl ab, sondern auch von der Bauweise und der Anzahl der Kerne. Damit der Prozessor reibungslos arbeiten kann, benötigt er außerdem den Arbeitsspeicher (RAM). Dort werden Daten und Informationen kurzfristig gespeichert, auf die der Prozessor während seiner Arbeit schnell zugreifen muss. Das Zusammenspiel dieser beiden Komponenten sorgt dafür, dass der Computer flüssig und zuverlässig funktioniert.", pos: [0.623, 0.649, -0.824] },
+        { name: "Netzteil",  keywords: ["Netzteil"],  text: "Versorgt den PC mit Strom", long: "Das Netzteil, auch PSU genannt, ist für die Stromversorgung eines Computers verantwortlich. Es sorgt dafür, dass alle Bauteile wie der Prozessor, die Grafikkarte und die Festplatte mit ausreichend Strom versorgt werden. Man braucht das Netzteil also, damit der Computer überhaupt mit Strom arbeiten und eingeschaltet werden kann. Es wandelt den Strom aus der Steckdose so um, dass die einzelnen Computerteile ihn nutzen können. Die Leistung eines Netzteils wird in Watt angegeben. Je mehr Leistung die eingebauten Komponenten benötigen, desto stärker muss auch das Netzteil sein. Dabei sollte das Netzteil immer etwas mehr Leistung bereitstellen können, als der Computer tatsächlich benötigt. So wird verhindert, dass es bei besonders hoher Belastung zu Problemen kommt. Ein weiteres wichtiges Merkmal ist die Energieeffizienz. Sie beschreibt, wie sparsam das Netzteil mit Strom umgeht und wie viel Energie bei der Umwandlung verloren geht. Ein effizientes Netzteil verbraucht weniger Strom, erzeugt weniger Wärme und kann dadurch auch für einen leiseren Betrieb des Computers sorgen." ,pos: [-0.983, -1.705, -1.592] },
+        { name: "CPU-Kühler", keywords: ["Luftkühler", "AIO", "CPU-Kühler"]  , text: "Der CPU-Kühler kühlt die CPU", long: "Ein CPU-Kühler ist ein wichtiger Bestandteil eines Computers. Er sorgt dafür, dass der Prozessor (CPU), also das Herzstück des Computers, nicht zu heiß wird. Der Prozessor verarbeitet alle wichtigen Aufgaben und Befehle, die der Computer ausführt. Dabei entsteht viel Wärme. Ohne einen CPU-Kühler würde der Prozessor schnell überhitzen, langsamer werden oder sogar kaputtgehen. Der CPU-Kühler hat also die Aufgabe, die entstehende Wärme aufzunehmen und nach außen abzugeben. Dabei gibt es zwei verschiedene Arten von Kühlung: die Luftkühlung und die Wasserkühlung, auch AIO genannt. Bei einer Luftkühlung wird ein Kühlkörper aus Metall direkt auf dem Prozessor befestigt. Dieser nimmt die Wärme auf und leitet sie weiter. Ein Lüfter sorgt anschließend dafür, dass die warme Luft weggeblasen wird und der Prozessor abkühlt. Luftkühler sind meistens günstiger, einfach einzubauen und sehr zuverlässig. Bei einer AIO-Wasserkühlung wird stattdessen eine Flüssigkeit verwendet, um die Wärme vom Prozessor wegzuleiten. Eine kleine Pumpe transportiert die erwärmte Flüssigkeit durch Schläuche zu einem sogenannten Radiator. Dort wird die Wärme mithilfe von Lüftern an die Umgebung abgegeben. AIO-Wasserkühlungen können besonders bei sehr leistungsstarken Prozessoren sinnvoll sein und sehen im Computer oft moderner aus. Allerdings sind sie meistens teurer und etwas komplizierter aufgebaut als Luftkühler. Zusammengefasst sorgt ein CPU-Kühler dafür, dass der Prozessor nicht überhitzt und der Computer zuverlässig, stabil und mit voller Leistung arbeiten kann.", pos: [0.505, 1.003, -1.084] },
+        { name: "Speicher", keywords: ["SSD", "HDD", "Speicher"]  , text: "Die SSD oder HDD ist der Speicher eines Computers" ,long: "Der Festspeicher ist ein wichtiger Bestandteil eines Computers. Er wird benötigt, um alle Daten dauerhaft zu speichern. Dazu gehören zum Beispiel das Betriebssystem, Programme, Spiele, Bilder, Videos und Dokumente. Man kann sich den Festspeicher wie einen Rucksack vorstellen, in dem alle wichtigen Dinge aufbewahrt werden. Anders als beim Arbeitsspeicher bleiben die Daten auch dann erhalten, wenn man den Computer ausschaltet. Es gibt zwei verschiedene Arten von Festspeichern: die HDD und die SSD. Eine HDD ist eine ältere Art von Festplatte. Im Inneren befinden sich kleine Scheiben, die sich sehr schnell drehen. Ein Lesekopf liest und speichert die Daten auf diesen Scheiben. Der Vorteil einer HDD ist, dass sie viel Speicherplatz für vergleichsweise wenig Geld bietet. Allerdings ist sie langsamer und braucht länger, um Programme oder Dateien zu öffnen. Eine SSD ist eine modernere Art von Speicher. Sie funktioniert ähnlich wie ein großer USB-Stick und hat keine beweglichen Teile im Inneren. Dadurch kann sie Daten viel schneller speichern und öffnen. Das bedeutet, dass der Computer schneller startet, Programme schneller geöffnet werden und alles flüssiger läuft. SSDs sind zwar meistens etwas teurer als HDDs, bieten dafür aber eine deutlich höhere Geschwindigkeit. Zusammengefasst sorgt der Festspeicher dafür, dass alle wichtigen Daten und Programme auf dem Computer dauerhaft gespeichert bleiben. Eine HDD eignet sich besonders, wenn man viel Speicherplatz für wenig Geld benötigt, während eine SSD dafür sorgt, dass der Computer schneller arbeitet und Programme schneller geladen werden.", pos: [-0.214, -1.532, 1.521]},
+        { name: "Arbeitsspeicher", keywords: ["RAM", "Arbeitsspeicher"]  , text: "Der Arbeitsspeicher ist ein kurzzeit Speicher für die CPU" ,long: "Der Arbeitsspeicher, auch RAM genannt, ist ein wichtiger Bestandteil eines Computers. Er funktioniert wie das Kurzzeitgedächtnis des PCs und wird benötigt, damit der Computer schnell auf wichtige Informationen zugreifen kann. Wenn man zum Beispiel ein Spiel startet, im Internet surft oder mehrere Programme gleichzeitig benutzt, werden die gerade benötigten Daten im Arbeitsspeicher zwischengespeichert. Dadurch kann der Prozessor schnell auf diese Daten zugreifen, ohne sie jedes Mal neu vom Festspeicher laden zu müssen. Man kann sich den Arbeitsspeicher wie eine Hosentasche vorstellen, in der man Dinge aufbewahrt, die man gerade braucht und schnell griffbereit haben möchte. Anders als beim Festspeicher kann der Arbeitsspeicher Daten nicht dauerhaft speichern. Sobald man den Computer ausschaltet, werden alle Informationen im RAM gelöscht. Die Größe des Arbeitsspeichers wird in Gigabyte (GB) angegeben. Je mehr Arbeitsspeicher ein Computer hat, desto mehr Programme und Aufgaben kann er gleichzeitig bearbeiten, ohne langsamer zu werden. Ist der Arbeitsspeicher zu klein, kann der Computer langsamer reagieren, besonders wenn viele Programme gleichzeitig geöffnet sind. Zusammengefasst sorgt der Arbeitsspeicher dafür, dass der Computer schnell und flüssig arbeiten kann, indem er wichtige Daten kurzfristig speichert und für den Prozessor bereithält.", pos: [0.578, 0.683, -0.274]},
+        { name: "Gehäuse", keywords: ["Gehäuse", "Case"] , text: "Hält die Komponenten zusammen und schützt sie vor Staub.",long: "Das PC-Gehäuse ist ein wichtiger Bestandteil eines Computers. Es ist die äußere Hülle des PCs und sorgt dafür, dass alle wichtigen Bauteile sicher im Inneren befestigt sind. Man kann es sich wie ein Haus vorstellen, in dem alle einzelnen Komponenten ihren festen Platz haben. Das Gehäuse schützt die empfindlichen Bauteile vor äußeren Einflüssen wie Staub, Schmutz und Stößen. Außerdem sorgt es dafür, dass alle Teile, wie zum Beispiel das Mainboard, die Grafikkarte, das Netzteil und die Festplatten, sicher eingebaut werden können. Eine weitere wichtige Aufgabe des Gehäuses ist die Kühlung. Im Inneren des Computers entsteht durch die verschiedenen Bauteile viel Wärme. Damit sich diese Wärme nicht im Gehäuse staut, sorgen eingebaute Lüfter für einen Luftaustausch. Sie saugen kühle Luft von außen an und transportieren die warme Luft wieder nach draußen. Dadurch werden die Bauteile vor Überhitzung geschützt und können zuverlässig arbeiten. Außerdem befinden sich am Gehäuse meistens Anschlüsse wie USB-Anschlüsse für Maus, Tastatur oder USB-Sticks, Kopfhöreranschlüsse und der Einschaltknopf. So kann man verschiedene Geräte einfach mit dem Computer verbinden und ihn bequem ein- und ausschalten. Zusammengefasst sorgt das PC-Gehäuse dafür, dass alle Computerteile sicher zusammengebaut sind, vor äußeren Einflüssen geschützt werden und ausreichend gekühlt bleiben. Gleichzeitig macht es die Bedienung des Computers einfacher.", pos: [-0.258, 2.377, 1.542 ]},
+        {name: "Mainboard", keywords: ["Mainboard", "Motherboard"] , text: "Das Mainboard verbindet die Komponenten miteinander.",long:"Das Mainboard, auch Hauptplatine genannt, ist ein wichtiger Bestandteil eines Computers. Es verbindet alle wichtigen Bauteile miteinander und sorgt dafür, dass sie miteinander kommunizieren können. Man kann es sich wie eine große Straße vorstellen, auf der Informationen zwischen den einzelnen Teilen des Computers hin und her transportiert werden. Auf dem Mainboard befinden sich verschiedene Steckplätze und Anschlüsse, in die andere Bauteile eingebaut werden. Dazu gehören zum Beispiel der Prozessor, der Arbeitsspeicher und die Grafikkarte. Außerdem befinden sich am Mainboard Anschlüsse für Geräte wie Tastatur, Maus, Monitor und USB-Sticks. Eine weitere wichtige Aufgabe des Mainboards ist es, den Strom vom Netzteil an die verschiedenen Bauteile weiterzuleiten. Dadurch werden alle Komponenten mit Energie versorgt und können richtig funktionieren. Ohne das Mainboard könnten die einzelnen Bauteile nicht miteinander verbunden werden und der Computer würde nicht funktionieren. Zusammengefasst ist das Mainboard sozusagen die Verbindungszentrale des Computers. Es sorgt dafür, dass alle Bauteile zusammenarbeiten, Informationen austauschen und mit Strom versorgt werden können." , pos: [0.961, 1.328, -1.467]}
+];
+    ;
+    // =================================================
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdfe6fd);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
+    camera.position.set(0, 2, 6);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.autoRotate = false;   // keine automatische Drehung
+const SHIFT = 0.12;   // größer = Modell weiter links
+function applyViewOffset() {
+    const w = window.innerWidth, h = window.innerHeight;
+    camera.aspect = w / h;
+    camera.setViewOffset(w, h, w * SHIFT, 0, w, h);
+}
+applyViewOffset();
+    scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+    dirLight.position.set(5, 10, 7);
+    scene.add(dirLight);
+
+    const uniforms = { uTime: { value: 0.0 } };
+    const shaderMaterial = new THREE.ShaderMaterial({
+        uniforms: uniforms,
+        vertexShader: `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `,
+        fragmentShader: `
+            uniform float uTime;
+            varying vec2 vUv;
+            void main() {
+                float r = 0.5 + 0.5 * sin(uTime + vUv.x * 5.0);
+                float g = 0.5 + 0.5 * cos(uTime + vUv.y * 5.0);
+                float b = 0.5 + 0.5 * sin(uTime + 2.0);
+                gl_FragColor = vec4(r, g, b, 1.0);
+            }
+        `
+    });
+
+    // ---------- Modell laden ----------
+    const pivot = new THREE.Group();
+    scene.add(pivot);
+    let modelSize = 1;
+
+    new GLTFLoader().load(
+        'pc.glb',
+        (gltf) => {
+            const pcModell = gltf.scene;
+            if (USE_SHADER) {
+                pcModell.traverse((c) => { if (c.isMesh) c.material = shaderMaterial; });
+            }
+            const box = new THREE.Box3().setFromObject(pcModell);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            pcModell.position.sub(center);
+            pivot.add(pcModell);
+
+            modelSize = Math.max(size.x, size.y, size.z);
+            camera.position.set(0, modelSize * 0.4, modelSize * 2);
+            controls.target.set(0, 0, 0);
+            controls.update();
+            console.log("PC erfolgreich geladen! Größe:", size);
+        },
+        undefined,
+        (error) => console.error("Fehler beim Laden:", error)
+    );
+
+    // ---------- Hotspots (Punkte) ----------
+    const hotspotLayer = document.getElementById('hotspots');
+    const hotspotEls = HOTSPOTS.map((h) => {
+        const el = document.createElement('div');
+        el.className = 'hotspot';
+        el.innerHTML = `<div class="label"><b>${h.name}</b>${h.text}</div>`;
+        el.addEventListener('click', () => {
+            const wasOpen = el.classList.contains('open');
+            hotspotEls.forEach((e) => e.el.classList.remove('open'));
+            if (!wasOpen) el.classList.add('open');
+        });
+        hotspotLayer.appendChild(el);
+        return { el, position: new THREE.Vector3(...h.pos) };
+    });
+
+    const raycaster = new THREE.Raycaster();
+    const tmp = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    let frame = 0;
+
+    function updateHotspots() {
+        frame++;
+        hotspotEls.forEach((h) => {
+            tmp.copy(h.position).project(camera);
+            const x = (tmp.x * 0.5 + 0.5) * window.innerWidth;
+            const y = (-tmp.y * 0.5 + 0.5) * window.innerHeight;
+            h.el.style.transform = `translate(${x}px, ${y}px)`;
+
+            let hidden = tmp.z > 1;   // hinter der Kamera
+
+            if (!hidden && OCCLUSION && frame % 3 === 0) {
+                dir.copy(h.position).sub(camera.position);
+                const dist = dir.length();
+                raycaster.set(camera.position, dir.normalize());
+                raycaster.far = dist - modelSize * 0.03;
+                hidden = raycaster.intersectObject(pivot, true).length > 0;
+                h.hiddenByModel = hidden;
+            } else if (!hidden && OCCLUSION) {
+                hidden = !!h.hiddenByModel;
+            }
+            h.el.classList.toggle('hidden', hidden);
+        });
+    }
+
+    // ---------- Pick-Modus: Koordinaten per Klick ----------
+    if (PICK_MODE) {
+        const pickBox = document.getElementById('pickBox');
+        pickBox.style.display = 'block';
+        pickBox.textContent = 'PICK_MODE an: Klicke auf eine Komponente des PCs.';
+        let downX = 0, downY = 0;
+
+        renderer.domElement.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+        renderer.domElement.addEventListener('pointerup', (e) => {
+            if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;   // war ein Drehen, kein Klick
+            const mouse = new THREE.Vector2(
+                (e.clientX / window.innerWidth) * 2 - 1,
+                -(e.clientY / window.innerHeight) * 2 + 1
+            );
+            raycaster.setFromCamera(mouse, camera);
+            raycaster.far = Infinity;
+            const hits = raycaster.intersectObject(pivot, true);
+            if (hits.length === 0) return;
+            const p = hits[0].point;
+            const r = (n) => Math.round(n * 1000) / 1000;
+            const line = `{ name: "NAME", text: "BESCHREIBUNG", pos: [${r(p.x)}, ${r(p.y)}, ${r(p.z)}] },`;
+            pickBox.textContent = `Teil: ${hits[0].object.name || '(ohne Namen)'}\n${line}`;
+            console.log(line, hits[0].object.name);
+        });
+    }
+// ---------- Menü: ein Button pro Komponente ----------
+const menuItems = document.getElementById('menuItems');
+HOTSPOTS.forEach((h, i) => {
+    const b = document.createElement('button');
+    b.textContent = h.name;
+    b.addEventListener('click', () => {
+        hotspotEls.forEach((e) => e.el.classList.remove('open'));
+        hotspotEls[i].el.classList.add('open');
+    });
+    menuItems.appendChild(b);
+});
+
+// ---------- KI-Chat ----------
+const CHAT_URL = null;   // später: z. B. "https://deine-seite.de/api/chat"
+
+const chatPanel = document.getElementById('chatPanel');
+const chatMessages = document.getElementById('chatMessages');
+const chatInput = document.getElementById('chatInput');
+
+document.getElementById('chatToggle').addEventListener('click', () => chatPanel.classList.toggle('open'));
+
+function addMsg(text, who) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + who;
+    d.textContent = text;
+    chatMessages.appendChild(d);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+async function getAnswer(question) {
+    if (CHAT_URL) {
+        const r = await fetch(CHAT_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: question })
+        });
+        return (await r.json()).answer;
+    }
+    // Übergangslösung ohne echte KI
+    const norm = (s) => s.toLowerCase()
+        .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+    const q = norm(question);
+    const words = q.split(/[^a-z0-9]+/);
+
+    let hit = null, best = 0;
+    HOTSPOTS.forEach((h) => {
+        [h.name, ...(h.keywords || [])].forEach((k0) => {
+            const k = norm(k0);
+            const match = k.length <= 3 ? words.includes(k) : q.includes(k);
+            if (match && k.length > best) { best = k.length; hit = h; }
+        });
+    });
+
+    console.log('Frage:', q, '| Treffer:', hit ? hit.name : 'keiner');
+    return hit ? (hit.long || hit.text)
+               : 'Dazu kann ich leider nichts sagen. Frag mich z. B. nach: ' + HOTSPOTS.map((h) => h.name).join(', ');
+}
+
+document.getElementById('chatForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = chatInput.value.trim();
+    if (!q) return;
+    addMsg(q, 'user');
+    chatInput.value = '';
+    try { addMsg(await getAnswer(q), 'bot'); }
+    catch (err) { console.error(err); addMsg('Fehler: ' + err.message, 'bot'); }
+});
+
+addMsg('Hallo! Ich erkläre dir gern die Teile des PCs. Du kannst mich zu folgenden Teilen fragen: Grafikkarte, Prozessor, Netzteil, CPU-Kühler, Speicher, Arbeitsspeicher, Gehäuse, Mainboard.', 'bot');
+    // ---------- Animation ----------
+    const clock = new THREE.Clock();
+    function animate() {
+        requestAnimationFrame(animate);
+        uniforms.uTime.value = clock.getElapsedTime();
+        controls.update();
+        renderer.render(scene, camera);
+        updateHotspots();
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+    applyViewOffset();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
